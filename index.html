@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>나의 독서 달력 - 진도율 관리</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root { --main-color: #4a90e2; --bg-color: #f4f7f6; --author-color: #e67e22; --prog-bg: #e0e0e0; --prog-fill: #2ecc71; }
+        body { font-family: 'Apple SD Gothic Neo', sans-serif; background: var(--bg-color); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { width: 100%; max-width: 1000px; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); margin-top: 20px; }
+        
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .header button { background: var(--main-color); color: white; border: none; padding: 10px 18px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        
+        .upload-section { width: 100%; max-width: 1000px; padding: 15px; background: #fff; border-radius: 10px; text-align: center; border: 1px solid #ddd; }
+        #excelInput { display: none; }
+        .upload-label { background: #34a853; color: white; padding: 10px 20px; border-radius: 5px; cursor: pointer; display: inline-block; font-weight: bold; }
+
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+        .day-header { text-align: center; font-weight: bold; padding: 10px; color: #555; border-bottom: 2px solid #eee; }
+        .day-cell { min-height: 140px; border: 1px solid #f0f0f0; padding: 8px; background: #fff; cursor: pointer; border-radius: 8px; transition: 0.2s; position: relative; }
+        .day-cell:hover { background: #f8fbff; border-color: var(--main-color); }
+        .date-num { font-size: 0.9em; color: #888; font-weight: bold; margin-bottom: 5px; }
+        
+        .book-title { font-size: 0.85em; color: var(--main-color); font-weight: bold; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .author-name { font-size: 0.75em; color: var(--author-color); margin-top: 2px; display: block; }
+        
+        /* 진도율 스타일 */
+        .progress-container { margin-top: 8px; }
+        .progress-bar { width: 100%; height: 6px; background: var(--prog-bg); border-radius: 3px; overflow: hidden; }
+        .progress-fill { height: 100%; background: var(--prog-fill); transition: width 0.3s; }
+        .progress-text { font-size: 0.7em; color: #666; margin-top: 2px; text-align: right; }
+
+        #modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); justify-content: center; align-items: center; z-index: 1000; }
+        .modal-content { background: white; padding: 30px; border-radius: 15px; width: 340px; box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        .modal-content input { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+        .page-inputs { display: flex; gap: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="upload-section">
+    <p style="margin:0 0 10px 0;">📖 <b>독서 기록 업로드</b> (A:날짜, B:제목, C:작가, D:전체P, E:현재P)</p>
+    <label for="excelInput" class="upload-label">엑셀 파일 선택</label>
+    <input type="file" id="excelInput" accept=".xlsx, .xls" onchange="readExcel(event)">
+</div>
+
+<div class="container">
+    <div class="header">
+        <button onclick="changeMonth(-1)">◀ 이전 달</button>
+        <h2 id="monthDisplay"></h2>
+        <button onclick="changeMonth(1)">다음 달 ▶</button>
+    </div>
+    <div class="calendar-grid" id="calendarBoard"></div>
+</div>
+
+<div id="modal">
+    <div class="modal-content">
+        <h3 id="modalDateDisplay" style="margin-top:0; color:#333;"></h3>
+        <input type="text" id="bookInput" placeholder="읽은 책 제목">
+        <input type="text" id="authorInput" placeholder="지은이(작가)">
+        <div class="page-inputs">
+            <input type="number" id="totalPageInput" placeholder="전체 페이지">
+            <input type="number" id="currentPageInput" placeholder="현재 페이지">
+        </div>
+        <div style="margin-top:20px; display: flex; gap: 10px;">
+            <button style="flex:1; background:var(--main-color); color:white; border:none; padding:12px; border-radius:6px; cursor:pointer; font-weight:bold;" onclick="saveBook()">기록 저장</button>
+            <button style="flex:1; background:#eee; border:none; padding:12px; border-radius:6px; cursor:pointer;" onclick="closeModal()">취소</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let curr = new Date(); 
+    let selectedDateStr = "";
+
+    function renderCalendar() {
+        const year = curr.getFullYear();
+        const month = curr.getMonth();
+        document.getElementById('monthDisplay').innerText = `${year}년 ${month + 1}월`;
+
+        const firstDay = new Date(year, month, 1).getDay();
+        const lastDate = new Date(year, month + 1, 0).getDate();
+        const board = document.getElementById('calendarBoard');
+        board.innerHTML = "";
+
+        const week = ['일', '월', '화', '수', '목', '금', '토'];
+        week.forEach(d => board.innerHTML += `<div class="day-header">${d}</div>`);
+
+        for (let i = 0; i < firstDay; i++) board.innerHTML += `<div></div>`;
+
+        for (let i = 1; i <= lastDate; i++) {
+            const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
+            const raw = localStorage.getItem(dateKey);
+            let content = "";
+
+            if (raw) {
+                try {
+                    const p = JSON.parse(raw);
+                    const total = parseInt(p.total) || 0;
+                    const current = parseInt(p.current) || 0;
+                    const percent = total > 0 ? Math.min(Math.round((current / total) * 100), 100) : 0;
+
+                    content = `
+                        <div class="book-title">${p.title}</div>
+                        <div class="author-name">${p.author || ''}</div>
+                        <div class="progress-container">
+                            <div class="progress-bar"><div class="progress-fill" style="width: ${percent}%"></div></div>
+                            <div class="progress-text">${percent}% (${current}/${total})</div>
+                        </div>
+                    `;
+                } catch (e) {
+                    content = `<div class="book-title">${raw}</div>`;
+                }
+            }
+
+            board.innerHTML += `
+                <div class="day-cell" onclick="openModal('${dateKey}')">
+                    <div class="date-num">${i}</div>
+                    ${content}
+                </div>`;
+        }
+    }
+
+    function readExcel(event) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const data = new Uint8Array(e.target.result);
+            const wb = XLSX.read(data, {type: 'array'});
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1});
+
+            rows.forEach(row => {
+                let d = row[0], t = row[1], a = row[2] || "", tot = row[3] || 0, cur = row[4] || 0;
+                if (d && t) {
+                    if (typeof d === 'number') {
+                        const dateObj = new Date((d - 25569) * 86400 * 1000);
+                        d = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
+                    }
+                    localStorage.setItem(d.toString().trim().replace(/\./g, '-'), JSON.stringify({title: t, author: a, total: tot, current: cur}));
+                }
+            });
+            alert("업로드 완료!"); renderCalendar();
+        };
+        reader.readAsArrayBuffer(event.target.files[0]);
+    }
+
+    function changeMonth(n) { curr.setMonth(curr.getMonth() + n); renderCalendar(); }
+    
+    function openModal(d) {
+        selectedDateStr = d;
+        document.getElementById('modalDateDisplay').innerText = d;
+        const raw = localStorage.getItem(d);
+        try {
+            const p = JSON.parse(raw);
+            document.getElementById('bookInput').value = p.title || "";
+            document.getElementById('authorInput').value = p.author || "";
+            document.getElementById('totalPageInput').value = p.total || "";
+            document.getElementById('currentPageInput').value = p.current || "";
+        } catch(e) {
+            document.getElementById('bookInput').value = raw || "";
+            document.getElementById('authorInput').value = "";
+            document.getElementById('totalPageInput').value = "";
+            document.getElementById('currentPageInput').value = "";
+        }
+        document.getElementById('modal').style.display = 'flex';
+    }
+
+    function closeModal() { document.getElementById('modal').style.display = 'none'; }
+    
+    function saveBook() {
+        const t = document.getElementById('bookInput').value;
+        const a = document.getElementById('authorInput').value;
+        const tot = document.getElementById('totalPageInput').value;
+        const cur = document.getElementById('currentPageInput').value;
+        
+        if (!t.trim()) {
+            localStorage.removeItem(selectedDateStr);
+        } else {
+            localStorage.setItem(selectedDateStr, JSON.stringify({
+                title: t, 
+                author: a, 
+                total: tot, 
+                current: cur
+            }));
+        }
+        closeModal(); renderCalendar();
+    }
+
+    renderCalendar();
+</script>
+</body>
+</html>
